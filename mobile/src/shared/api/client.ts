@@ -6,6 +6,7 @@ export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
+    "ngrok-skip-browser-warning": "true",
   },
   // Avoid holding the Expo Go UI on an unreachable development LAN address.
   timeout: 30000,
@@ -119,7 +120,10 @@ api.interceptors.response.use(
         // Call refresh endpoint directly with clean axios instance to avoid interceptor loop
         const res = await axios.post(`${API_BASE_URL}/v1/auth/refresh-token`, {
           refreshToken,
-        }, { timeout: 30_000 });
+        }, {
+          timeout: 30_000,
+          headers: { "ngrok-skip-browser-warning": "true" },
+        });
 
         const { accessToken: newToken, refreshToken: newRefreshToken } = res.data?.data || {};
 
