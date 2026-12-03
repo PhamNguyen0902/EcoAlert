@@ -182,6 +182,15 @@ export const OfficerResolutionScreen: React.FC<Props> = ({
     visionResult,
   });
 
+  const hasRemainingWaste = checklist.resolutionClean.remainingWasteCount > 0;
+  const isVisionAnalyzing = visionStatus === "ANALYZING";
+  const isCheckoutDisabled =
+    !allowed ||
+    !checklist.isAcceptable ||
+    hasRemainingWaste ||
+    isVisionAnalyzing ||
+    submitted;
+
   const draft = {
     photo,
     verifiedArrival: allowed,
@@ -194,6 +203,12 @@ export const OfficerResolutionScreen: React.FC<Props> = ({
   // Gửi kết quả nghiệm thu hoàn thành công việc
   const send = async () => {
     if (submittingRef.current) return;
+    if (hasRemainingWaste) {
+      setError(
+        "Hệ thống vẫn phát hiện rác tồn đọng trong ảnh kết quả. Vui lòng dọn sạch và chụp lại ảnh trước khi Check-out.",
+      );
+      return;
+    }
     if (!checklist.isAcceptable) {
       setError(
         "Ảnh kết quả chưa đạt đủ tiêu chí đối chiếu vị trí hoặc góc chụp. Vui lòng kiểm tra bảng nghiệm thu và chụp lại.",
@@ -546,13 +561,50 @@ export const OfficerResolutionScreen: React.FC<Props> = ({
             onPress={() => setCameraOpen(true)}
           />
         ) : (
-          <Button
-            appearance="civic"
-            title="Xác nhận Check-out (Hoàn thành)"
-            onPress={() => void send()}
-            loading={submitting}
-            disabled={!allowed || !checklist.isAcceptable || submitted}
-          />
+          <View style={{ gap: 8 }}>
+            {/* {hasRemainingWaste ? (
+              <Text
+                accessibilityRole="alert"
+                style={[
+                  civicType.meta,
+                  { color: colors.danger, textAlign: "center", fontWeight: "700" },
+                ]}
+              >
+                Phát hiện còn {checklist.resolutionClean.remainingWasteCount} vật thể nghi rác — chưa thể Check-out. Vui lòng chụp lại ảnh sau khi dọn sạch.
+              </Text>
+            ) : null} */}
+            <Button
+              appearance="civic"
+              title="Xác nhận Check-out (Hoàn thành)"
+              onPress={() => void send()}
+              loading={submitting}
+              disabled={isCheckoutDisabled}
+              style={
+                hasRemainingWaste
+                  ? {
+                      backgroundColor: "rgba(239, 68, 68, 0.16)",
+                      borderWidth: 1,
+                      borderColor: colors.danger,
+                      opacity: 1,
+                    }
+                  : isCheckoutDisabled
+                    ? {
+                        backgroundColor: colors.elevated,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        opacity: 1,
+                      }
+                    : undefined
+              }
+              textStyle={
+                hasRemainingWaste
+                  ? { color: colors.danger }
+                  : isCheckoutDisabled
+                    ? { color: colors.textMuted }
+                    : undefined
+              }
+            />
+          </View>
         )}
       </View>
 

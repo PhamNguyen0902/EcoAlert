@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { usePreventRemove } from "@react-navigation/native";
 import { CameraView, useCameraPermissions, type FlashMode } from "expo-camera";
+import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -87,6 +88,23 @@ export function OfficerGpsCheckInScreen({
     null,
   );
   const [checkInSuccess, setCheckInSuccess] = useState(false);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const tapCountRef = useRef(0);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSecretTap = () => {
+    if (!__DEV__) return;
+    tapCountRef.current += 1;
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    if (tapCountRef.current >= 3) {
+      tapCountRef.current = 0;
+      setIsDemoMode((prev) => !prev);
+      return;
+    }
+    tapTimerRef.current = setTimeout(() => {
+      tapCountRef.current = 0;
+    }, 1200);
+  };
 
   const isPending = busy || arrival.isPending || startHandling.isPending;
 
@@ -106,6 +124,7 @@ export function OfficerGpsCheckInScreen({
     return () => {
       alive.current = false;
       sub.remove();
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
       cleanupTempPhoto(capturedPhotoUriRef.current);
       capturedPhotoUriRef.current = null;
     };
@@ -137,6 +156,75 @@ export function OfficerGpsCheckInScreen({
       ? officerDistance(gps.position, destination)
       : null;
 
+  const applyCapturedPhoto = async (
+    rawUri: string,
+    nowIso: string,
+    deleteOriginal = false,
+  ) => {
+    const normalized = await normalizeFieldCaptureImage(rawUri);
+    if (deleteOriginal && rawUri !== normalized.uri) {
+      cleanupTempPhoto(rawUri);
+    }
+    if (
+      capturedPhotoUriRef.current &&
+      capturedPhotoUriRef.current !== normalized.uri
+    ) {
+      cleanupTempPhoto(capturedPhotoUriRef.current);
+    }
+    capturedPhotoUriRef.current = normalized.uri;
+    if (alive.current) {
+      setCapturedPhotoUri(normalized.uri);
+      setCapturedAt(nowIso);
+    }
+  };
+
+  const submitArrivalCheckIn = async (location: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+  }) => {
+    // Nếu nhiệm vụ đang ở trạng thái ASSIGNED, tự động chuyển sang IN_PROGRESS trước khi gọi arrival
+    if (alertData && officerStatus(alertData) === "ASSIGNED") {
+      await startHandling.mutateAsync(route.params.id);
+    }
+
+    await arrival.mutateAsync({
+      id: route.params.id,
+      location,
+    });
+
+    if (!alive.current) return;
+    setCheckInSuccess(true);
+
+    // Tự động chuyển về giao diện Bước 2 (Xử lý sự cố) sau khi hiển thị phản hồi thành công
+    setTimeout(() => {
+      if (!alive.current) return;
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.replace("OfficerAlertDetail", { id: route.params.id });
+      }
+    }, 900);
+  };
+
+  const handleCheckInFailure = (failure: unknown) => {
+    if (!alive.current) return;
+    const customMessage =
+      failure instanceof Error &&
+      /^(Camera chưa|Chưa xác định|Độ chính xác|Vị trí hiện tại)/.test(
+        failure.message,
+      )
+        ? failure.message
+        : undefined;
+    setError(
+      customMessage ||
+        officerErrorMessage(
+          failure,
+          "Không thể điểm danh tại hiện trường. Vui lòng kiểm tra vị trí GPS và thử lại.",
+        ),
+    );
+  };
+
   // Chụp ảnh trực tiếp từ camera + tự động lấy/đối chiếu GPS ngầm + gửi xác nhận Check-in
   const handleCaptureAndCheckIn = async () => {
     if (!allowed || verified || !camera.current || !ready || lock.current)
@@ -156,18 +244,7 @@ export function OfficerGpsCheckInScreen({
         throw new Error("Camera chưa trả về ảnh. Vui lòng chụp lại.");
       }
 
-      const normalized = await normalizeFieldCaptureImage(picture.uri);
-      if (picture.uri !== normalized.uri) {
-        cleanupTempPhoto(picture.uri);
-      }
-      if (capturedPhotoUriRef.current && capturedPhotoUriRef.current !== normalized.uri) {
-        cleanupTempPhoto(capturedPhotoUriRef.current);
-      }
-      capturedPhotoUriRef.current = normalized.uri;
-      if (alive.current) {
-        setCapturedPhotoUri(normalized.uri);
-        setCapturedAt(nowIso);
-      }
+      await applyCapturedPhoto(picture.uri, nowIso, true);
 
       // Luôn lấy tọa độ GPS tươi tại thời điểm Check-in
       const freshGps = await gps.refresh();
@@ -199,48 +276,73 @@ export function OfficerGpsCheckInScreen({
         }
       }
 
-      // Nếu nhiệm vụ đang ở trạng thái ASSIGNED, tự động chuyển sang IN_PROGRESS trước khi gọi arrival
-      if (alertData && officerStatus(alertData) === "ASSIGNED") {
-        await startHandling.mutateAsync(route.params.id);
-      }
+      await submitArrivalCheckIn({
+        latitude: freshGps.latitude,
+        longitude: freshGps.longitude,
+        accuracyMeters: freshGps.accuracyMeters,
+      });
+    } catch (failure: unknown) {
+      handleCheckInFailure(failure);
+    } finally {
+      lock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  };
 
-      await arrival.mutateAsync({
-        id: route.params.id,
-        location: {
+  const handleDemoCheckIn = async () => {
+    if (!__DEV__ || !allowed || verified || lock.current) return;
+
+    const pickerResult = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 0.9,
+    });
+    if (pickerResult.canceled || !pickerResult.assets?.[0]?.uri) return;
+
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setDistanceErrorMeters(null);
+
+    try {
+      const nowIso = new Date().toISOString();
+      await applyCapturedPhoto(pickerResult.assets[0].uri, nowIso, false);
+
+      const freshGps = await gps.refresh();
+      const gpsWithinBounds = Boolean(
+        freshGps &&
+          Number.isFinite(freshGps.accuracyMeters) &&
+          freshGps.accuracyMeters <= MAX_CHECKIN_ACCURACY_METERS &&
+          (!destination ||
+            officerDistance(freshGps, destination) <= MAX_CHECKIN_RADIUS_METERS),
+      );
+
+      let location: {
+        latitude: number;
+        longitude: number;
+        accuracyMeters: number;
+      };
+      if (freshGps && gpsWithinBounds) {
+        location = {
           latitude: freshGps.latitude,
           longitude: freshGps.longitude,
           accuracyMeters: freshGps.accuracyMeters,
-        },
-      });
+        };
+      } else if (destination) {
+        location = {
+          latitude: destination.latitude,
+          longitude: destination.longitude,
+          accuracyMeters: 10,
+        };
+      } else {
+        throw new Error(
+          gps.error ||
+            "Chưa xác định được tọa độ GPS hiện tại. Vui lòng bật định vị và đứng ở nơi thoáng.",
+        );
+      }
 
-      if (!alive.current) return;
-      setCheckInSuccess(true);
-
-      // Tự động chuyển về giao diện Bước 2 (Xử lý sự cố) sau khi hiển thị phản hồi thành công
-      setTimeout(() => {
-        if (!alive.current) return;
-        if (navigation.canGoBack()) {
-          navigation.goBack();
-        } else {
-          navigation.replace("OfficerAlertDetail", { id: route.params.id });
-        }
-      }, 900);
+      await submitArrivalCheckIn(location);
     } catch (failure: unknown) {
-      if (!alive.current) return;
-      const customMessage =
-        failure instanceof Error &&
-        /^(Camera chưa|Chưa xác định|Độ chính xác|Vị trí hiện tại)/.test(
-          failure.message,
-        )
-          ? failure.message
-          : undefined;
-      setError(
-        customMessage ||
-          officerErrorMessage(
-            failure,
-            "Không thể điểm danh tại hiện trường. Vui lòng kiểm tra vị trí GPS và thử lại.",
-          ),
-      );
+      handleCheckInFailure(failure);
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);
@@ -288,10 +390,17 @@ export function OfficerGpsCheckInScreen({
             )}
             <View style={s.grow}>
               <Text
+                onPress={__DEV__ ? handleSecretTap : undefined}
                 accessibilityLiveRegion="polite"
                 style={[
                   s.heading,
-                  { color: verified ? colors.primary : colors.text },
+                  {
+                    color: verified
+                      ? colors.primary
+                      : __DEV__ && isDemoMode
+                        ? colors.cyan
+                        : colors.text,
+                  },
                 ]}
               >
                 {verified
@@ -413,10 +522,16 @@ export function OfficerGpsCheckInScreen({
                   />
                 ) : null}
                 <View style={styles.cameraTopOverlay}>
-                  <OfficerBadge
-                    label="CAMERA TRỰC TIẾP · KHÔNG DÙNG THƯ VIỆN"
-                    color={colors.primary}
-                  />
+                  <Pressable onPress={__DEV__ ? handleSecretTap : undefined}>
+                    <OfficerBadge
+                      label={
+                        __DEV__ && isDemoMode
+                          ? "DEMO MODE · CHỌN ẢNH & GPS TỰ ĐỘNG"
+                          : "CAMERA TRỰC TIẾP · KHÔNG DÙNG THƯ VIỆN"
+                      }
+                      color={__DEV__ && isDemoMode ? colors.cyan : colors.primary}
+                    />
+                  </Pressable>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Đổi chế độ đèn flash"
@@ -490,11 +605,21 @@ export function OfficerGpsCheckInScreen({
         ) : (
           <Button
             appearance="civic"
-            title="Chụp ảnh & Check-in hiện trường"
+            title={
+              __DEV__ && isDemoMode
+                ? "Chọn ảnh & Check-in (Demo)"
+                : "Chụp ảnh & Check-in hiện trường"
+            }
             icon={<Camera size={18} color="#07101F" />}
             loading={isPending}
-            disabled={!allowed || !ready || isPending}
-            onPress={() => void handleCaptureAndCheckIn()}
+            disabled={
+              !allowed || (!ready && !(__DEV__ && isDemoMode)) || isPending
+            }
+            onPress={() =>
+              void (__DEV__ && isDemoMode
+                ? handleDemoCheckIn()
+                : handleCaptureAndCheckIn())
+            }
           />
         )}
       </View>
