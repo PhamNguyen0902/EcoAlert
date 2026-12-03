@@ -69,6 +69,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
+      extraHeaders: { 'ngrok-skip-browser-warning': 'true' },
       auth: (callback) => callback({ token: localStorage.getItem('token') }),
     });
 

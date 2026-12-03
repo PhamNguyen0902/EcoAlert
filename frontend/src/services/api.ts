@@ -22,7 +22,10 @@ export const api = axios.create({
   baseURL: getApiBaseUrl(),
   // Keep the UI responsive when a downstream service is unavailable.
   timeout: 15_000,
-  headers: { "Content-Type": "application/json" },
+  headers: {
+    "Content-Type": "application/json",
+    "ngrok-skip-browser-warning": "true",
+  },
 });
 
 // bộ chặn yêu cầu gửi đi để gắn mã xác thực
@@ -104,7 +107,8 @@ api.interceptors.response.use(
         // gọi máy chủ cấp lại mã truy cập mới
         const res = await axios.post(
           `${api.defaults.baseURL}/v1/auth/refresh-token`,
-          { refreshToken }
+          { refreshToken },
+          { headers: { "ngrok-skip-browser-warning": "true" } }
         );
         
         const { accessToken: newToken, refreshToken: newRefreshToken } = res.data.data;
