@@ -51,6 +51,10 @@ def main() -> None:
 
     import boto3
 
+    expected_owner = (
+        os.getenv("AWS_S3_BUCKET_OWNER_ACCOUNT_ID", "").strip()
+        or boto3.client("sts", region_name=region).get_caller_identity()["Account"]
+    )
     client = boto3.client("s3", region_name=region)
     for target in missing:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -58,7 +62,12 @@ def main() -> None:
         tmp_path = target.with_suffix(target.suffix + ".tmp")
         print(f"[bootstrap] Downloading s3://{bucket}/{key} -> {target}")
         try:
-            client.download_file(bucket, key, str(tmp_path))
+            client.download_file(
+                bucket,
+                key,
+                str(tmp_path),
+                ExtraArgs={"ExpectedBucketOwner": expected_owner},
+            )
             os.replace(tmp_path, target)
             size_mb = target.stat().st_size / (1024 * 1024)
             print(f"[bootstrap] Downloaded {target.name} ({size_mb:.2f} MB)")

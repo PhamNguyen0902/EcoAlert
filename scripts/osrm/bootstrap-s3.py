@@ -40,11 +40,20 @@ def main() -> None:
 
     import boto3
 
+    expected_owner = (
+        os.getenv("AWS_S3_BUCKET_OWNER_ACCOUNT_ID", "").strip()
+        or boto3.client("sts", region_name=region).get_caller_identity()["Account"]
+    )
     client = boto3.client("s3", region_name=region)
     tmp_archive = data_dir / ".osrm-hcm-graph.tar.gz.tmp"
     print(f"[bootstrap-osrm] Downloading s3://{bucket}/{s3_key} -> {data_dir}")
     try:
-        client.download_file(bucket, s3_key, str(tmp_archive))
+        client.download_file(
+            bucket,
+            s3_key,
+            str(tmp_archive),
+            ExtraArgs={"ExpectedBucketOwner": expected_owner},
+        )
         size_mb = tmp_archive.stat().st_size / (1024 * 1024)
         print(f"[bootstrap-osrm] Downloaded archive ({size_mb:.2f} MB), extracting...")
         subprocess.run(["tar", "-xzf", str(tmp_archive), "-C", str(data_dir)], check=True)
