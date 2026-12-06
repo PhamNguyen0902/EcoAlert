@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: api-gateway
-          image: ghcr.io/phamnguyen0902/ecoalert/api-gateway:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/api-gateway:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
@@ -97,7 +97,7 @@ spec:
     spec:
       containers:
         - name: user-service
-          image: ghcr.io/phamnguyen0902/ecoalert/user-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/user-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3001
@@ -192,7 +192,7 @@ spec:
     spec:
       containers:
         - name: alert-service
-          image: ghcr.io/phamnguyen0902/ecoalert/alert-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/alert-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3002
@@ -275,7 +275,7 @@ spec:
     spec:
       containers:
         - name: media-service
-          image: ghcr.io/phamnguyen0902/ecoalert/media-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/media-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3003
@@ -367,7 +367,7 @@ spec:
     spec:
       containers:
         - name: gis-service
-          image: ghcr.io/phamnguyen0902/ecoalert/gis-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/gis-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3004
@@ -444,7 +444,7 @@ spec:
     spec:
       containers:
         - name: ai-service
-          image: ghcr.io/phamnguyen0902/ecoalert/ai-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/ai-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3005
@@ -540,7 +540,7 @@ spec:
     spec:
       containers:
         - name: notification-service
-          image: ghcr.io/phamnguyen0902/ecoalert/notification-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/notification-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3006
@@ -615,7 +615,7 @@ spec:
     spec:
       containers:
         - name: vision-service
-          image: ghcr.io/phamnguyen0902/ecoalert/vision-service:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/vision-service:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8001
@@ -685,7 +685,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/phamnguyen0902/ecoalert/frontend:59fa48284c4c9be32586ee5d390b211b1d9d599a
+          image: ghcr.io/phamnguyen0902/ecoalert/frontend:9c32bd0d8f5128667b5622aaae69038ad0a45c4b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80
