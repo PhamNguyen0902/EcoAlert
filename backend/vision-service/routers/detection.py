@@ -28,6 +28,7 @@ from services.detector import (
     WasteDetector,
     is_clean_scene,
 )
+from services.image_similarity import compare_before_after
 
 router = APIRouter(tags=["detection"])
 logger = logging.getLogger(__name__)
@@ -401,6 +402,7 @@ async def verify_resolution_url(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Vision model is not ready")
 
     loop = asyncio.get_running_loop()
+    before_bytes: bytes | None = None
     try:
         image_bytes = await asyncio.wait_for(
             loop.run_in_executor(
@@ -412,6 +414,17 @@ async def verify_resolution_url(
             ),
             timeout=float(detector.settings.inference_timeout),
         )
+        if payload.beforeImageUrl:
+            before_bytes = await asyncio.wait_for(
+                loop.run_in_executor(
+                    None,
+                    _download_image_bytes,
+                    payload.beforeImageUrl,
+                    detector.settings.max_upload_bytes,
+                    float(detector.settings.inference_timeout),
+                ),
+                timeout=float(detector.settings.inference_timeout),
+            )
     except HTTPException:
         raise
     except asyncio.TimeoutError:
@@ -419,16 +432,31 @@ async def verify_resolution_url(
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Could not download image from URL") from None
 
+    try:
+        image = await loop.run_in_executor(None, decode_image, image_bytes, detector.settings.max_image_pixels)
+        similarity_dict: dict | None = None
+        if before_bytes is not None:
+            before_img = await loop.run_in_executor(None, decode_image, before_bytes, detector.settings.max_image_pixels)
+            report = await loop.run_in_executor(None, compare_before_after, before_img, image)
+            similarity_dict = report.to_dict()
+            if report.is_duplicate_reuse:
+                return VerifyResolutionResponse(
+                    is_clean=False,
+                    status="duplicate_before_image",
+                    remaining_waste_count=0,
+                    detections=[],
+                    message="Ảnh nghiệm thu trùng khớp với ảnh trước thu gom (phát hiện tái sử dụng ảnh cũ).",
+                    similarity=similarity_dict,
+                )
+    except (cv2.error, OSError, ValueError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The image could not be decoded") from None
+
     if not detector.admission.acquire(blocking=False):
         raise HTTPException(status_code=503, detail="Vision inference is busy; retry later", headers={"Retry-After": "1"})
 
     future = None
     try:
-        def work():
-            image = decode_image(image_bytes, detector.settings.max_image_pixels)
-            return detector.detect_image(image, payload.confidence)
-
-        future = loop.run_in_executor(None, work)
+        future = loop.run_in_executor(None, detector.detect_image, image, payload.confidence)
         def finished(done):
             detector.admission.release()
             if not done.cancelled():
@@ -466,6 +494,7 @@ async def verify_resolution_url(
             remaining_waste_count=0,
             detections=[],
             message="Hiện trường đã được dọn sạch thành công.",
+            similarity=similarity_dict,
         )
     return VerifyResolutionResponse(
         is_clean=False,
@@ -473,5 +502,6 @@ async def verify_resolution_url(
         remaining_waste_count=len(waste_serialized),
         detections=waste_serialized,
         message="AI vẫn phát hiện rác thải tại vị trí này. Vui lòng kiểm tra lại hiện trường.",
+        similarity=similarity_dict,
     )
 

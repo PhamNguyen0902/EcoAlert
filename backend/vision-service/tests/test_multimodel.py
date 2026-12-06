@@ -170,6 +170,44 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(len(merge_detections([a, d('b', coords=(5, 0, 25, 20))], .7)), 2)
         self.assertEqual(len(merge_detections([a, d('b', coords=(5, 0, 25, 20))], .5)), 1)
 
+    def test_hierarchical_pairs_generic_waste_and_nested_boxes(self):
+        pairs = (('plastic_bottle', 'plastic'), ('glass_bottle', 'glass'), ('metal_can', 'metal'), ('cardboard', 'paper'))
+        # Rule (i): high-confidence M6 detail absorbs broad M9 and suppresses broad-class review flag
+        m6_high = Detection(0, 'plastic_bottle', 0.85, 0, 0, 40, 40, model_id='ecoalert_general',
+                            needs_review=False, sources=[{'model_id': 'ecoalert_general'}])
+        m9_broad = Detection(13, 'plastic', 0.72, 2, 2, 42, 42, model_id='asian_waste',
+                             needs_review=True, sources=[{'model_id': 'asian_waste'}])
+        merged_high = merge_detections([m6_high, m9_broad], 0.60, hierarchical_pairs=pairs, hierarchical_iou=0.50,
+                                       generic_overlap_label='waste', review_confidence_threshold=0.40)
+        self.assertEqual(len(merged_high), 1)
+        self.assertEqual(merged_high[0].class_name, 'plastic_bottle')
+        self.assertFalse(merged_high[0].needs_review)
+        self.assertEqual(len(merged_high[0].sources), 2)
+        self.assertEqual(merged_high[0].sources[1]['merged_reason'], 'hierarchical_pair')
+
+        # Rule (i) low confidence (< 0.40): keeps requiresManualReview=True
+        m6_low = replace(m6_high, confidence=0.35)
+        merged_low = merge_detections([m6_low, m9_broad], 0.60, hierarchical_pairs=pairs, hierarchical_iou=0.50,
+                                      generic_overlap_label='waste', review_confidence_threshold=0.40)
+        self.assertEqual(len(merged_low), 1)
+        self.assertTrue(merged_low[0].needs_review)
+
+        # Rule (ii): generic `waste` overlapping specific label at IoU >= 0.50 keeps specific label
+        m9_waste = Detection(14, 'waste', 0.65, 1, 1, 41, 41, model_id='asian_waste',
+                             needs_review=True, sources=[{'model_id': 'asian_waste'}])
+        merged_waste = merge_detections([m6_high, m9_waste], 0.60, hierarchical_pairs=pairs, hierarchical_iou=0.50,
+                                        generic_overlap_label='waste', review_confidence_threshold=0.40)
+        self.assertEqual(len(merged_waste), 1)
+        self.assertEqual(merged_waste[0].class_name, 'plastic_bottle')
+        self.assertEqual(merged_waste[0].sources[1]['merged_reason'], 'generic_waste_overlap')
+
+        # Rule (iii): nested small bottle inside large garbage bag (IoU < 0.50) preserves both
+        m9_bag = Detection(8, 'garbage_bag', 0.90, 0, 0, 200, 200, model_id='asian_waste',
+                           needs_review=True, sources=[{'model_id': 'asian_waste'}])
+        nested = merge_detections([m6_high, m9_bag], 0.60, hierarchical_pairs=pairs, hierarchical_iou=0.50,
+                                  generic_overlap_label='waste', review_confidence_threshold=0.40)
+        self.assertEqual(len(nested), 2)
+
     def client(self, detector):
         app = FastAPI()
         app.state.detector = detector

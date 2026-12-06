@@ -84,6 +84,8 @@ const buildCaseInsensitiveEnumFilter = (
 
 export class AlertService {
   private validateFieldLocation(alert: IAlert, data: ConfirmArrivalDto, radiusMeters: number) {
+    if (data.isFromMockProvider === true)
+      throw new BadRequestError("Phát hiện vị trí giả lập (Mock GPS). Vui lòng tắt ứng dụng giả lập vị trí và thử lại.");
     if (!isValidLatitude(data.latitude) || !isValidLongitude(data.longitude) ||
         !Number.isFinite(data.accuracyMeters) || data.accuracyMeters < 0)
       throw new BadRequestError("Vị trí GPS không hợp lệ. Vui lòng lấy lại vị trí.");
@@ -191,6 +193,8 @@ export class AlertService {
   // citizen tạo báo cáo sự cố
   async createAlert(actor: WorkflowActor, data: CreateAlertDto) {
     this.checkRole(actor, ["CITIZEN"]);
+    if (data.captureMetadata?.isFromMockProvider === true)
+      throw new BadRequestError("Phát hiện vị trí giả lập (Mock GPS). Vui lòng tắt ứng dụng giả lập vị trí và thử lại.");
     if (data.clientReportId) {
       const existing = await alertRepository.findOne({ citizenId: actor.id, clientReportId: data.clientReportId });
       if (existing) return existing;
@@ -817,18 +821,29 @@ export class AlertService {
    * Tự động kiểm định hiện trường sau xử lý bằng AI Vision (YOLO).
    * Đảm bảo không còn rác thải tồn đọng với độ tin cậy > 0.5.
    */
-  async verifyResolutionCleanScene(imageUrl: string): Promise<{ isClean: boolean; reason?: string }> {
+  async verifyResolutionCleanScene(
+    imageUrl: string,
+    beforeImageUrl?: string,
+  ): Promise<{ isClean: boolean; reason?: string }> {
     try {
       const visionUrl = process.env.VISION_SERVICE_URL || 'http://localhost:8001';
       try {
-        const response = await fetch(`${visionUrl}/verify-resolution-url`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ imageUrl, confidence: 0.5 }),
-          signal: AbortSignal.timeout(8000),
-        });
+        const payload = beforeImageUrl
+          ? { imageUrl, beforeImageUrl, confidence: 0.5 }
+          : { imageUrl, confidence: 0.5 };
+        let response: Response | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          response = await fetch(`${visionUrl}/verify-resolution-url`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (response.status !== 503 && response.status !== 504) break;
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
 
-        if (response.ok) {
+        if (response && response.ok) {
           const result = (await response.json()) as { is_clean: boolean; message?: string };
           if (!result.is_clean) {
             return {
@@ -837,6 +852,12 @@ export class AlertService {
             };
           }
           return { isClean: true };
+        }
+        if (response && response.status >= 500) {
+          return {
+            isClean: false,
+            reason: 'Dịch vụ kiểm định AI Vision đang bận hoặc gặp sự cố. Vui lòng thử lại sau.',
+          };
         }
       } catch {
         // Tiếp tục fallback sang media-service bên dưới
@@ -859,6 +880,12 @@ export class AlertService {
         const resData = (await fallbackRes.json()) as any;
         const aiAnalysis = resData?.data?.aiAnalysis;
         if (aiAnalysis) {
+          if (aiAnalysis.status === 'error') {
+            return {
+              isClean: false,
+              reason: 'Dịch vụ kiểm định AI Vision gặp sự cố. Vui lòng thử lại sau.',
+            };
+          }
           const highConfDetections = (aiAnalysis.detections || []).filter(
             (d: any) => (d.confidence ?? 0) > 0.5,
           );
@@ -870,6 +897,11 @@ export class AlertService {
           }
           return { isClean: true };
         }
+      } else if (fallbackRes.status >= 500) {
+        return {
+          isClean: false,
+          reason: 'Dịch vụ kiểm định AI Vision gặp sự cố. Vui lòng thử lại sau.',
+        };
       }
     } catch (e: any) {
       logger.warn('AI Vision resolution verification bypassed or failed to connect', {
@@ -904,6 +936,10 @@ export class AlertService {
         throw new BadRequestError(
           "Ảnh sau xử lý cần GPS hiện trường. Vui lòng chụp lại.",
         );
+      if (e.location.isFromMockProvider === true)
+        throw new BadRequestError(
+          "Phát hiện vị trí giả lập (Mock GPS) trong bằng chứng nghiệm thu.",
+        );
       const distance = this.validateFieldLocation(
         alert,
         e.location,
@@ -929,9 +965,10 @@ export class AlertService {
     });
     const evidenceUrls = evidence.map((e) => e.url);
 
-    // 2. Tự động kiểm định hiện trường sạch rác bằng AI Vision (YOLO)
+    // 2. Tự động kiểm định hiện trường sạch rác bằng AI Vision (YOLO) & chống dùng lại ảnh trước thu gom
+    const beforeImageUrl = alert.mediaUrls?.[0];
     for (const e of evidence) {
-      const visionCheck = await this.verifyResolutionCleanScene(e.url);
+      const visionCheck = await this.verifyResolutionCleanScene(e.url, beforeImageUrl);
       if (!visionCheck.isClean) {
         throw new BadRequestError(
           visionCheck.reason ||

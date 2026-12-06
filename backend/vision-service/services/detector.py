@@ -67,11 +67,25 @@ def box_iou(a: Detection, b: Detection) -> float:
     return intersection / union if union > 0 else 0
 
 
-def merge_detections(detections: list[Detection], iou: float) -> list[Detection]:
+def _annotate_merged_sources(sources: list[dict], reason: str, canonical_label: str) -> list[dict]:
+    return [{**src, "merged_reason": reason, "canonical_label": canonical_label} for src in sources]
+
+
+def merge_detections(
+    detections: list[Detection],
+    iou: float,
+    hierarchical_pairs: tuple[tuple[str, str], ...] = (),
+    hierarchical_iou: float = 0.50,
+    generic_overlap_label: str | None = None,
+    review_confidence_threshold: float = 0.40,
+) -> list[Detection]:
     """Registry order wins across models; confidence ranks only within a model.
 
-    Suppress equivalent canonical labels from DIFFERENT models only. Preserve per-model
-    YOLO NMS and distinct/nested labels. Suppressed sources remain traceable.
+    Suppress equivalent canonical labels from DIFFERENT models at `iou`, plus:
+    (i) hierarchical detail->broad pairs at `hierarchical_iou` (detail wins; broad
+        absorbed into sources without forcing review when p_detail >= threshold),
+    (ii) generic `waste` overlapping a specific label at `hierarchical_iou`,
+    (iii) nested boxes (IoU < `hierarchical_iou`) preserved simultaneously.
     """
     kept: list[Detection] = []
     model_order = list(dict.fromkeys(d.model_id for d in detections))
@@ -84,7 +98,59 @@ def merge_detections(detections: list[Detection], iou: float) -> list[Detection]
                 kept.append(detection)
             else:
                 kept[match] = replace(kept[match], sources=kept[match].sources + detection.sources)
-    return kept if len(model_order) > 1 else detections
+
+    if len(model_order) <= 1 or (not hierarchical_pairs and not generic_overlap_label):
+        return kept if len(model_order) > 1 else detections
+
+    pair_map: dict[str, str] = {broad: detail for detail, broad in hierarchical_pairs}
+    absorbed: set[int] = set()
+
+    # Rule (i): hierarchical pairs (detail M6 vs broad M9) at IoU >= hierarchical_iou
+    for broad_idx, broad_det in enumerate(kept):
+        target_detail = pair_map.get(broad_det.class_name)
+        if not target_detail:
+            continue
+        best_idx = max(
+            (
+                i for i, d in enumerate(kept)
+                if i != broad_idx and i not in absorbed and d.model_id != broad_det.model_id
+                and d.class_name == target_detail and box_iou(d, broad_det) >= hierarchical_iou
+            ),
+            key=lambda i: box_iou(kept[i], broad_det),
+            default=None,
+        )
+        if best_idx is not None:
+            detail_det = kept[best_idx]
+            merged_sources = detail_det.sources + _annotate_merged_sources(
+                broad_det.sources, "hierarchical_pair", broad_det.class_name
+            )
+            needs_review = detail_det.confidence < review_confidence_threshold
+            kept[best_idx] = replace(detail_det, sources=merged_sources, needs_review=needs_review)
+            absorbed.add(broad_idx)
+
+    # Rule (ii): generic `waste` overlapping any specific label at IoU >= hierarchical_iou
+    if generic_overlap_label:
+        for gen_idx, gen_det in enumerate(kept):
+            if gen_idx in absorbed or gen_det.class_name != generic_overlap_label:
+                continue
+            best_idx = max(
+                (
+                    i for i, d in enumerate(kept)
+                    if i != gen_idx and i not in absorbed and d.model_id != gen_det.model_id
+                    and d.class_name != generic_overlap_label and box_iou(d, gen_det) >= hierarchical_iou
+                ),
+                key=lambda i: box_iou(kept[i], gen_det),
+                default=None,
+            )
+            if best_idx is not None:
+                spec_det = kept[best_idx]
+                merged_sources = spec_det.sources + _annotate_merged_sources(
+                    gen_det.sources, "generic_waste_overlap", gen_det.class_name
+                )
+                kept[best_idx] = replace(spec_det, sources=merged_sources)
+                absorbed.add(gen_idx)
+
+    return [det for idx, det in enumerate(kept) if idx not in absorbed]
 
 
 class MultiModelDetector:
@@ -245,7 +311,14 @@ class MultiModelDetector:
                     runner.last_inference_ms = timings[runner.config.id] = (perf_counter() - tick) * 1000
             if not succeeded:
                 raise DetectorUnavailableError("All enabled models failed: " + str(errors))
-            merged = merge_detections(detections, self.settings.merge_iou)
+            merged = merge_detections(
+                detections,
+                self.settings.merge_iou,
+                hierarchical_pairs=self.settings.hierarchical_pairs,
+                hierarchical_iou=self.settings.hierarchical_merge_iou,
+                generic_overlap_label=self.settings.generic_overlap_label,
+                review_confidence_threshold=self.settings.review_confidence_threshold,
+            )
             elapsed = (perf_counter() - started) * 1000
             logger.info("Inference %.1fms models=%s raw=%d merged=%d errors=%s", elapsed, timings,
                         len(detections), len(merged), errors)

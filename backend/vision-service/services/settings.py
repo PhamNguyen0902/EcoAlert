@@ -31,6 +31,10 @@ class VisionSettings:
     merge_iou: float = 0.6
     inference_timeout: float = 8.0
     max_image_pixels: int = 25_000_000
+    hierarchical_merge_iou: float = 0.5
+    hierarchical_pairs: tuple[tuple[str, str], ...] = ()
+    generic_overlap_label: str | None = None
+    review_confidence_threshold: float = 0.4
 
     @classmethod
     def from_environment(cls) -> "VisionSettings":
@@ -80,6 +84,17 @@ class VisionSettings:
                 configs.append(model)
         if len({m.id for m in configs}) != len(configs):
             raise ValueError("Model IDs must be unique")
-        return cls(model_path, confidence, image_size, os.getenv("YOLO_DEVICE", "auto").strip().lower(),
-                   max_upload_mb * 1024 * 1024, tuple(configs), ids,
-                   tuple(registry.get("review_classes", [])), merge_iou, timeout, max_pixels)
+        raw_pairs = registry.get("hierarchical_pairs", [])
+        hierarchical_pairs = tuple((str(pair[0]), str(pair[1])) for pair in raw_pairs if len(pair) == 2)
+        hierarchical_merge_iou = float(registry.get("hierarchical_merge_iou", 0.5))
+        review_confidence_threshold = float(registry.get("review_confidence_threshold", 0.4))
+        generic_overlap_label = registry.get("generic_overlap_label")
+        return cls(
+            model_path, confidence, image_size, os.getenv("YOLO_DEVICE", "auto").strip().lower(),
+            max_upload_mb * 1024 * 1024, tuple(configs), ids,
+            tuple(registry.get("review_classes", [])), merge_iou, timeout, max_pixels,
+            hierarchical_merge_iou=hierarchical_merge_iou,
+            hierarchical_pairs=hierarchical_pairs,
+            generic_overlap_label=str(generic_overlap_label) if generic_overlap_label else None,
+            review_confidence_threshold=review_confidence_threshold,
+        )

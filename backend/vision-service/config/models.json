@@ -7,6 +7,15 @@
     "plastic": 13, "waste": 14
   },
   "review_classes": ["garbage_bag", "glass", "metal", "organic_waste", "paper", "plastic", "waste"],
+  "hierarchical_merge_iou": 0.5,
+  "review_confidence_threshold": 0.4,
+  "generic_overlap_label": "waste",
+  "hierarchical_pairs": [
+    ["plastic_bottle", "plastic"],
+    ["glass_bottle", "glass"],
+    ["metal_can", "metal"],
+    ["cardboard", "paper"]
+  ],
   "models": [
     {
       "id": "ecoalert_general", "enabled": true,
@@ -18,7 +27,7 @@
       }
     },
     {
-      "id": "asian_waste", "enabled": false,
+      "id": "asian_waste", "enabled": true,
       "path": "models/BEST_ASIAN_WASTE_YOLO11S.pt", "confidence": 0.25, "image_size": 640,
       "label_map": {
         "Animal Waste": "animal_waste", "Construction Waste": "construction_waste",
