@@ -33,4 +33,4 @@ RUN mkdir -p /app/models
 
 EXPOSE 8001
 
-CMD ["sh", "-c", "python bootstrap_models.py && exec python -m uvicorn main:app --host ${VISION_BIND_HOST:-::} --port ${PORT:-8001}"]
+CMD ["sh", "-c", "python bootstrap_models.py && exec python -m uvicorn main:app --host ${VISION_BIND_HOST:-0.0.0.0} --port ${PORT:-8001}"]
