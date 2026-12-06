@@ -26,6 +26,7 @@ const captureMetadataSchema = z.object({
   gpsAccuracyMeters: z.number().finite().nonnegative().max(10_000),
   gpsCapturedAt: z.string().datetime().optional(),
   locationSource: z.literal("DEVICE_GPS"),
+  isFromMockProvider: z.boolean().optional(),
 });
 
 const fieldEvidenceSchema = z.object({
@@ -113,6 +114,13 @@ export const createAlertSchema = z.object({
       });
     }
   });
+  if (value.captureMetadata?.isFromMockProvider === true) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['captureMetadata', 'isFromMockProvider'],
+      message: 'Mock GPS location is not allowed',
+    });
+  }
 });
 export type CreateAlertDto = z.infer<typeof createAlertSchema>;
 
@@ -139,6 +147,7 @@ export const confirmArrivalSchema = z.object({
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
   accuracyMeters: z.number().finite().nonnegative(),
+  isFromMockProvider: z.boolean().optional(),
 });
 export type ConfirmArrivalDto = z.infer<typeof confirmArrivalSchema>;
 
@@ -151,6 +160,7 @@ export const resolutionEvidenceSchema = z.object({
       latitude: z.number().finite().min(-90).max(90),
       longitude: z.number().finite().min(-180).max(180),
       accuracyMeters: z.number().finite().nonnegative(),
+      isFromMockProvider: z.boolean().optional(),
     })
     .optional(),
 });

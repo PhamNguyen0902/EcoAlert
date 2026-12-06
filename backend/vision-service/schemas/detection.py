@@ -38,12 +38,14 @@ class DetectionResponse(BaseModel):
 
 class VerifyResolutionResponse(BaseModel):
     is_clean: bool
-    status: str  # "clean" | "waste_detected"
+    status: str  # "clean" | "waste_detected" | "duplicate_before_image"
     remaining_waste_count: int
     detections: list[DetectionResult]
     message: str
+    similarity: dict | None = None
 
 
 class VerifyResolutionUrlRequest(BaseModel):
     imageUrl: str = Field(min_length=1, max_length=2048)
+    beforeImageUrl: str | None = Field(default=None, max_length=2048)
     confidence: float = Field(default=0.5, gt=0, le=1)

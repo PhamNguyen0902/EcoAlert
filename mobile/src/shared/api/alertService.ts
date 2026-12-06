@@ -78,7 +78,7 @@ export const alertService = {
 
   confirmArrival: async (
     id: string,
-    location: { latitude: number; longitude: number; accuracyMeters: number }
+    location: { latitude: number; longitude: number; accuracyMeters: number; isFromMockProvider?: boolean }
   ): Promise<Alert> => {
     const res = await api.post(`/v1/alerts/${id}/arrival`, location);
     return res.data?.data || res.data;

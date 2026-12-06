@@ -169,7 +169,7 @@ export const useConfirmArrival = () => {
       location,
     }: {
       id: string;
-      location: { latitude: number; longitude: number; accuracyMeters: number };
+      location: { latitude: number; longitude: number; accuracyMeters: number; isFromMockProvider?: boolean };
     }) => alertService.confirmArrival(id, location),
     onSuccess: (updatedAlert, variables) => {
       queryClient.setQueryData(["alert", variables.id], updatedAlert);

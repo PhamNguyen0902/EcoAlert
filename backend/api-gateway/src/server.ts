@@ -28,7 +28,7 @@ if (!JWT_SECRET) {
 // Redis is used only for the token blacklist. Do not let an unavailable Redis
 // instance hold every authenticated API request in its offline command queue.
 const redisClient = new Redis(REDIS_URL, {
-  connectTimeout: 2_000,
+  connectTimeout: Number(process.env.REDIS_CONNECT_TIMEOUT_MS ?? 10_000),
   enableOfflineQueue: false,
   maxRetriesPerRequest: 1,
   retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),

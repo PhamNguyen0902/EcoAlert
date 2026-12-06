@@ -47,6 +47,8 @@ export function useOfficerPosition() {
           const fix = await Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.Highest,
           });
+          if ((fix as { mocked?: boolean }).mocked === true)
+            throw new Error("MOCK_LOCATION");
           if (
             !Number.isFinite(fix.timestamp) ||
             Math.abs(Date.now() - fix.timestamp) > 60_000
