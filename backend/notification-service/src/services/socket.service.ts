@@ -36,7 +36,7 @@ export class SocketService {
     try {
       if (!this.redisClient) {
         this.redisClient = new Redis(redisUrl, {
-          connectTimeout: 2_000,
+          connectTimeout: Number(process.env.REDIS_CONNECT_TIMEOUT_MS ?? 10_000),
           enableOfflineQueue: false,
           maxRetriesPerRequest: 1,
           retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),

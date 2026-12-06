@@ -2,6 +2,7 @@ services:
   mongodb:
     image: mongo:6.0
     container_name: ecoalert_mongodb
+    profiles: ["local-infra"]
     ports:
       - "27018:27017"
     volumes:
@@ -17,6 +18,7 @@ services:
   redis:
     image: redis:7.0-alpine
     container_name: ecoalert_redis
+    profiles: ["local-infra"]
     # Redis is consumed only by EcoAlert containers. Keeping it internal avoids
     # colliding with another local stack that already owns host port 6379.
     healthcheck:
@@ -30,6 +32,7 @@ services:
   rabbitmq:
     image: rabbitmq:3-management-alpine
     container_name: ecoalert_rabbitmq
+    profiles: ["local-infra"]
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -88,9 +91,8 @@ services:
     container_name: ecoalert_user_service
     environment:
       - PORT=3001
-      # Compose is a self-contained local stack. Do not use the Atlas URI from
-      # the root .env; it makes local containers fail whenever Atlas is offline.
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-user-db
+      # Uses MONGO_URI_USER (e.g. MongoDB Atlas) when set in root .env, falling back to local container.
+      - MONGO_URI=${MONGO_URI_USER:-mongodb://mongodb:27017/ecoalert-user-db}
       - SERVICE_AUTH_SECRET=${SERVICE_AUTH_SECRET:-${JWT_SECRET}}
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
@@ -100,11 +102,6 @@ services:
       - COGNITO_CLIENT_SECRET=${COGNITO_CLIENT_SECRET}
     volumes:
       - ./backend/user-service/dist:/app/user-service/dist:ro
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3001/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
       interval: 10s
@@ -121,7 +118,7 @@ services:
     container_name: ecoalert_alert_service
     environment:
       - PORT=3002
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-alert-db
+      - MONGO_URI=${MONGO_URI_ALERT:-mongodb://mongodb:27017/ecoalert-alert-db}
       - JWT_SECRET=${JWT_SECRET}
       - SERVICE_AUTH_SECRET=${SERVICE_AUTH_SECRET:-${JWT_SECRET}}
       - GIS_SERVICE_URL=http://gis-service:3004
@@ -144,10 +141,6 @@ services:
       - ./backend/alert-service/dist:/app/alert-service/dist:ro
       - ./backend/shared/dist:/app/shared/dist:ro
     depends_on:
-      mongodb:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
       user-service:
         condition: service_healthy
     healthcheck:
@@ -166,7 +159,7 @@ services:
     container_name: ecoalert_media_service
     environment:
       - PORT=3003
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-media-db
+      - MONGO_URI=${MONGO_URI_MEDIA:-mongodb://mongodb:27017/ecoalert-media-db}
       - JWT_SECRET=${JWT_SECRET}
       - SERVICE_AUTH_SECRET=${SERVICE_AUTH_SECRET:-${JWT_SECRET}}
       - AWS_REGION=${AWS_REGION}
@@ -178,8 +171,6 @@ services:
       - ./backend/media-service/dist:/app/media-service/dist:ro
       - ./backend/shared/dist:/app/shared/dist:ro
     depends_on:
-      mongodb:
-        condition: service_healthy
       vision-service:
         condition: service_healthy
     healthcheck:
@@ -281,7 +272,7 @@ services:
       - ./backend/gis-service/.env
     environment:
       - PORT=3004
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-gis-db
+      - MONGO_URI=${MONGO_URI_GIS:-mongodb://mongodb:27017/ecoalert-gis-db}
       - JWT_SECRET=${JWT_SECRET}
       - SERVICE_AUTH_SECRET=${SERVICE_AUTH_SECRET:-${JWT_SECRET}}
       - USER_SERVICE_URL=http://user-service:3001
@@ -292,10 +283,6 @@ services:
       - OSRM_DATA_ROOT=/osrm-data
     depends_on:
       osrm:
-        condition: service_healthy
-      mongodb:
-        condition: service_healthy
-      rabbitmq:
         condition: service_healthy
     volumes:
       # Run the locally type-checked GIS read model without rebuilding the
@@ -320,11 +307,11 @@ services:
       - ./backend/ai-service/.env
     environment:
       - PORT=3005
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-ai-db
+      - MONGO_URI=${MONGO_URI_AI:-mongodb://mongodb:27017/ecoalert-ai-db}
       # ai-service mở thêm 1 kết nối Mongo thứ 2 (chỉ đọc) để lấy dữ liệu alert
       # phục vụ tính năng AI assistant/RAG. Nếu thiếu biến này, code sẽ tự fallback
       # về localhost:27017 -> connect thất bại trong container.
-      - ALERT_MONGO_URI=mongodb://mongodb:27017/ecoalert-alert-db
+      - ALERT_MONGO_URI=${MONGO_URI_ALERT:-mongodb://mongodb:27017/ecoalert-alert-db}
       - RABBITMQ_URL=${RABBITMQ_URL}
       - MEDIA_SERVICE_URL=http://media-service:3003
       - JWT_SECRET=${JWT_SECRET}
@@ -343,11 +330,6 @@ services:
       # service output without rebuilding the Node image.
       - ./backend/ai-service/dist:/app/ai-service/dist:ro
       - ./backend/shared/dist:/app/shared/dist:ro
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3005/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
       interval: 10s
@@ -365,16 +347,9 @@ services:
     environment:
       - PORT=3006
       - JWT_SECRET=${JWT_SECRET}
-      - MONGO_URI=mongodb://mongodb:27017/ecoalert-notification-db
+      - MONGO_URI=${MONGO_URI_NOTIFICATION:-mongodb://mongodb:27017/ecoalert-notification-db}
       - RABBITMQ_URL=${RABBITMQ_URL}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-    depends_on:
-      mongodb:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      - REDIS_URL=${REDIS_URL}
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3006/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
       interval: 10s
