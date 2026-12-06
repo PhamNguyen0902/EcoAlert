@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -48,12 +49,13 @@ def main() -> None:
     tmp_archive = data_dir / ".osrm-hcm-graph.tar.gz.tmp"
     print(f"[bootstrap-osrm] Downloading s3://{bucket}/{s3_key} -> {data_dir}")
     try:
-        client.download_file(
-            bucket,
-            s3_key,
-            str(tmp_archive),
-            ExtraArgs={"ExpectedBucketOwner": expected_owner},
+        response = client.get_object(
+            Bucket=bucket,
+            Key=s3_key,
+            ExpectedBucketOwner=expected_owner,
         )
+        with tmp_archive.open("wb") as out_file:
+            shutil.copyfileobj(response["Body"], out_file, length=1024 * 1024)
         size_mb = tmp_archive.stat().st_size / (1024 * 1024)
         print(f"[bootstrap-osrm] Downloaded archive ({size_mb:.2f} MB), extracting...")
         subprocess.run(["tar", "-xzf", str(tmp_archive), "-C", str(data_dir)], check=True)
