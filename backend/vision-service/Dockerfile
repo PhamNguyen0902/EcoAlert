@@ -23,7 +23,7 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
     torchvision==0.20.1 \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY main.py ./
+COPY main.py bootstrap_models.py ./
 COPY routers ./routers
 COPY schemas ./schemas
 COPY services ./services
@@ -33,4 +33,4 @@ RUN mkdir -p /app/models
 
 EXPOSE 8001
 
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["sh", "-c", "python bootstrap_models.py && exec python -m uvicorn main:app --host ${VISION_BIND_HOST:-::} --port ${PORT:-8001}"]

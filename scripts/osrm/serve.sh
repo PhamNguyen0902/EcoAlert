@@ -21,4 +21,4 @@ case "$threads" in ''|*[!0-9]*|0) not_ready 'Invalid OSRM_THREADS';; esac
 echo "Serving persistent HCMC graph: $active (MLD, car)"
 # INFO logs include request URLs (and therefore officer coordinates).
 # Keep operational warnings/errors without recording every routing request.
-exec osrm-routed --algorithm mld --mmap --verbosity WARNING --threads "$threads" --ip 0.0.0.0 --port 5000 "$graph/hcm.osrm"
+exec osrm-routed --algorithm mld --mmap --verbosity WARNING --threads "$threads" --ip "${OSRM_BIND_IP:-0.0.0.0}" --port "${PORT:-5000}" "$graph/hcm.osrm"
