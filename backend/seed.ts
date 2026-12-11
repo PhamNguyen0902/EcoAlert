@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
@@ -265,6 +267,12 @@ async function seed() {
     await Location.insertMany(locationsData);
 
     console.log("Seeding Service Areas...");
+    const hcmPolygonGeometry = JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, "data", "hcm-service-area.polygon.json"),
+        "utf8",
+      ),
+    );
     await ServiceArea.insertMany([
       {
         code: "Q01-PBN",
@@ -330,6 +338,16 @@ async function seed() {
         assignedOfficerIds: [officer2._id.toString()],
         isActive: true,
         priority: 9,
+        isDeleted: false,
+      },
+      {
+        code: "HCM-ALL",
+        name: "Toàn TP. Hồ Chí Minh (Khu vực mặc định)",
+        administrativeLevel: "CUSTOM",
+        geometry: hcmPolygonGeometry,
+        assignedOfficerIds: [officer1._id.toString(), officer2._id.toString()],
+        isActive: true,
+        priority: 1,
         isDeleted: false,
       },
     ]);
