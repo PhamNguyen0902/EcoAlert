@@ -116,6 +116,8 @@ spec:
                 secretKeyRef:
                   name: ecoalert-secrets
                   key: SERVICE_AUTH_SECRET
+            - name: GIS_SERVICE_URL
+              value: 'http://gis-service:3004'
             - name: REDIS_URL
               valueFrom:
                 secretKeyRef:
