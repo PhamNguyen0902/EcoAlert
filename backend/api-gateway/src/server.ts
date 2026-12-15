@@ -9,6 +9,7 @@ import rateLimit from "express-rate-limit";
 import morgan from "morgan";
 import Redis from "ioredis";
 import { randomUUID } from "crypto";
+import { gatewayMetrics, PROMETHEUS_CONTENT_TYPE } from "./metrics";
 
 dotenv.config();
 
@@ -75,9 +76,17 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(gatewayMetrics.middleware);
+
 // Kiểm tra sức khỏe của API Gateway
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok", service: "api-gateway" });
+});
+
+// Expose Prometheus metrics for K8s monitoring scrape
+app.get("/metrics", (_req, res) => {
+  res.setHeader("Content-Type", PROMETHEUS_CONTENT_TYPE);
+  res.status(200).send(gatewayMetrics.renderMetrics());
 });
 
 // xác thực jwt token và gán user id user role vào header cho các downstream services
