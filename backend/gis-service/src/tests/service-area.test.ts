@@ -5,8 +5,9 @@ import jwt from "jsonwebtoken";
 import { areaGeometrySchema, areaInputSchema } from "../dtos/service-area.dto";
 import { ServiceArea } from "../models/service-area.model";
 import { serviceAreaService } from "../services/service-area.service";
+import { rabbitMQService } from "../services/rabbitmq.service";
 import { app } from "../app";
-import { internalServiceHeaders } from "@ecoalert/shared";
+import { EVENTS, internalServiceHeaders } from "@ecoalert/shared";
 
 const polygon = {
   type: "Polygon" as const,
@@ -406,19 +407,25 @@ test("internal/sync-officer route enforces user-service internal auth and payloa
 test("serviceAreaService.syncOfficerEligibility pulls ineligible officers and adds eligible officers to default area", async () => {
   const originalUpdateMany = ServiceArea.updateMany;
   const originalUpdateOne = ServiceArea.updateOne;
+  const originalPublish = rabbitMQService.publishEvent;
   const userId = "507F1F77BCF86CD799439022";
   const lowerId = userId.toLowerCase();
 
   let capturedMany: { filter: unknown; update: unknown } | null = null;
   let capturedOne: { filter: unknown; update: unknown } | null = null;
+  let mockModifiedCount = 2;
+  const publishedEvents: Array<{ routingKey: string; data: unknown }> = [];
 
   (ServiceArea as any).updateMany = async (filter: unknown, update: unknown) => {
     capturedMany = { filter, update };
-    return { modifiedCount: 2 };
+    return { modifiedCount: mockModifiedCount };
   };
   (ServiceArea as any).updateOne = async (filter: unknown, update: unknown) => {
     capturedOne = { filter, update };
-    return { modifiedCount: 1 };
+    return { modifiedCount: mockModifiedCount > 0 ? 1 : 0 };
+  };
+  rabbitMQService.publishEvent = async (routingKey: string, data: unknown) => {
+    publishedEvents.push({ routingKey, data });
   };
 
   try {
@@ -457,8 +464,24 @@ test("serviceAreaService.syncOfficerEligibility pulls ineligible officers and ad
       },
       update: { $addToSet: { assignedOfficerIds: lowerId } },
     });
+
+    assert.equal(publishedEvents.length, 2);
+    assert.equal(publishedEvents[0].routingKey, EVENTS.SERVICE_AREA_UPDATED);
+    assert.equal(publishedEvents[1].routingKey, EVENTS.SERVICE_AREA_UPDATED);
+
+    mockModifiedCount = 0;
+    await serviceAreaService.syncOfficerEligibility({
+      userId,
+      eligibleOfficer: false,
+    });
+    await serviceAreaService.syncOfficerEligibility({
+      userId,
+      eligibleOfficer: true,
+    });
+    assert.equal(publishedEvents.length, 2);
   } finally {
     (ServiceArea as any).updateMany = originalUpdateMany;
     (ServiceArea as any).updateOne = originalUpdateOne;
+    rabbitMQService.publishEvent = originalPublish;
   }
 });

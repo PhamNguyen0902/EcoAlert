@@ -1,10 +1,13 @@
-import { ConflictError, ForbiddenError } from '@ecoalert/shared';
+import { ConflictError, createLogger, EVENTS, ForbiddenError } from '@ecoalert/shared';
 import { envConfig } from '../config/env.config';
 import { ShiftLocationDto } from '../dtos/alert.dto';
 import { Alert } from '../models/alert.model';
 import { OfficerShift } from '../models/officer-shift.model';
 import type { WorkflowActor } from './alert.service';
+import { rabbitMQService } from './rabbitmq.service';
 import { userDirectoryService, UserDirectoryItem } from './user-directory.service';
+
+const logger = createLogger('alert-service:shift');
 
 export type WorkloadLevel = 'NORMAL' | 'MODERATE' | 'HIGH';
 // Dịch vụ ca trực của nhân viên tuần tra để quản lý các ca trực, bao gồm bắt đầu, kết thúc.
@@ -48,19 +51,41 @@ const workloadLevelFor = (activeTaskCount: number): WorkloadLevel => {
 };
 
 export class OfficerShiftService {
+  private async notifyShiftChange(
+    officerId: string,
+    shiftStatus: 'ON_SHIFT' | 'OFF_SHIFT',
+    shiftId: string,
+  ) {
+    try {
+      await rabbitMQService.publishEvent(EVENTS.OFFICER_SHIFT_UPDATED, {
+        officerId,
+        shiftStatus,
+        shiftId,
+      });
+    } catch (error) {
+      logger.warn('Failed to publish officer shift update event', {
+        officerId,
+        shiftStatus,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   async startShift(actor: WorkflowActor, location: ShiftLocationDto) {
     requireOfficer(actor);
     if (location.accuracyMeters > envConfig.officerMaxGpsAccuracyMeters) {
       throw new ConflictError('GPS accuracy is insufficient to start a shift. Please retry in a clearer location.');
     }
     try {
-      return await OfficerShift.create({
+      const shift = await OfficerShift.create({
         officerId: actor.id,
         status: 'ACTIVE',
         startedAt: new Date(),
         startLocation: toLocation(location),
         createdBy: actor.id,
       });
+      await this.notifyShiftChange(actor.id, 'ON_SHIFT', String(shift._id));
+      return shift;
     } catch (error: unknown) {
       if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: number }).code === 11000) {
         throw new ConflictError('You already have an active shift');
@@ -81,6 +106,7 @@ export class OfficerShiftService {
       { new: true, runValidators: true },
     );
     if (!shift) throw new ConflictError('No active shift exists to end');
+    await this.notifyShiftChange(actor.id, 'OFF_SHIFT', String(shift._id));
     return shift;
   }
 

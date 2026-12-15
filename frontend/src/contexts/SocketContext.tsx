@@ -105,6 +105,9 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       queryClient.invalidateQueries({ queryKey: ['notifications'], refetchType: 'active' });
       queryClient.invalidateQueries({ queryKey: ['officer-tasks'], refetchType: 'active' });
       queryClient.invalidateQueries({ queryKey: ['users'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['assignment-preview'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['service-areas'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['admin-users'], refetchType: 'active' });
     };
 
     // kiểm tra xem hành động vừa nhận qua kết nối mạng có phải do chính người dùng hiện tại thực hiện hay không
@@ -179,7 +182,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     socketInstance.on('realtime:event', (data: any) => {
       console.log('[Web Socket] Realtime event:', data);
-      playNotificationSound('info');
+      if (!data?.silent) playNotificationSound('info');
       refreshActiveData();
     });
     socketInstance.on('notification:created', () => {

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import {
   BadRequestError,
   ConflictError,
+  EVENTS,
   NotFoundError,
   internalServiceRequest,
   type AreaMatchResult,
@@ -10,6 +11,7 @@ import {
 import { z } from "zod";
 import { ServiceArea } from "../models/service-area.model";
 import { envConfig } from "../config/env.config";
+import { rabbitMQService } from "./rabbitmq.service";
 import {
   areaInputSchema,
   areaPatchSchema,
@@ -85,11 +87,17 @@ export class ServiceAreaService {
     const input = areaInputSchema.parse(body);
     await this.validateOfficers(input.assignedOfficerIds);
     try {
-      return await ServiceArea.create({
+      const created = await ServiceArea.create({
         ...input,
         createdBy: actorId,
         updatedBy: actorId,
       });
+      await rabbitMQService.publishEvent(EVENTS.SERVICE_AREA_UPDATED, {
+        action: "created",
+        areaId: String(created._id),
+        code: created.code,
+      });
+      return created;
     } catch (error) {
       if ((error as { code?: number }).code === 11000)
         throw new ConflictError("Mã khu vực đã tồn tại");
@@ -102,11 +110,17 @@ export class ServiceAreaService {
     if (input.assignedOfficerIds)
       await this.validateOfficers(input.assignedOfficerIds);
     try {
-      return await ServiceArea.findByIdAndUpdate(
+      const updated = await ServiceArea.findByIdAndUpdate(
         id,
         { $set: { ...input, updatedBy: actorId } },
         { new: true, runValidators: true },
       );
+      await rabbitMQService.publishEvent(EVENTS.SERVICE_AREA_UPDATED, {
+        action: "updated",
+        areaId: id,
+        code: updated?.code,
+      });
+      return updated;
     } catch (error) {
       if ((error as { code?: number }).code === 11000)
         throw new ConflictError("Mã khu vực đã tồn tại");
@@ -158,10 +172,18 @@ export class ServiceAreaService {
         { assignedOfficerIds: userId },
         { $pull: { assignedOfficerIds: userId } },
       );
+      const modifiedCount = result.modifiedCount ?? 0;
+      if (modifiedCount > 0) {
+        await rabbitMQService.publishEvent(EVENTS.SERVICE_AREA_UPDATED, {
+          action: "removed",
+          userId,
+          modifiedCount,
+        });
+      }
       return {
         action: "removed" as const,
         userId,
-        modifiedCount: result.modifiedCount ?? 0,
+        modifiedCount,
       };
     }
 
@@ -180,11 +202,20 @@ export class ServiceAreaService {
       },
       { $addToSet: { assignedOfficerIds: userId } },
     );
+    const modifiedCount = result.modifiedCount ?? 0;
+    if (modifiedCount > 0) {
+      await rabbitMQService.publishEvent(EVENTS.SERVICE_AREA_UPDATED, {
+        action: "added_to_default",
+        userId,
+        defaultAreaCode,
+        modifiedCount,
+      });
+    }
     return {
       action: "added_to_default" as const,
       userId,
       defaultAreaCode,
-      modifiedCount: result.modifiedCount ?? 0,
+      modifiedCount,
     };
   }
 }

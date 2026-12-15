@@ -74,6 +74,9 @@ export const useUpdateUserRole = () => {
       userService.changeRole(userId, role),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      queryClient.invalidateQueries({ queryKey: ["service-areas"] });
+      queryClient.invalidateQueries({ queryKey: ["assignment-preview"] });
+      queryClient.invalidateQueries({ queryKey: ["officer-availability"] });
     },
   });
 };
@@ -85,6 +88,9 @@ export const useToggleUserStatus = () => {
       userService.toggleStatus(userId, isActive),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      queryClient.invalidateQueries({ queryKey: ["service-areas"] });
+      queryClient.invalidateQueries({ queryKey: ["assignment-preview"] });
+      queryClient.invalidateQueries({ queryKey: ["officer-availability"] });
     },
   });
 };

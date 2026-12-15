@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import amqp from 'amqplib';
 import { envConfig } from '../config/env.config';
 import {
@@ -50,6 +51,32 @@ class RabbitMQService {
 
   async connect() {
     await this.connector.connect();
+  }
+
+  async publishEvent<T>(routingKey: string, data: T): Promise<void> {
+    const channel = this.connector.getChannel();
+    if (!channel) return;
+    const event: IEventMessage<T> = {
+      eventId: randomUUID(),
+      eventType: routingKey,
+      timestamp: new Date().toISOString(),
+      source: 'gis-service',
+      correlationId: randomUUID(),
+      data,
+    };
+    try {
+      channel.publish(
+        'ecoalert_exchange',
+        routingKey,
+        Buffer.from(JSON.stringify(event)),
+        { persistent: true },
+      );
+    } catch (error) {
+      logger.warn('Failed to publish GIS event', {
+        routingKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 
