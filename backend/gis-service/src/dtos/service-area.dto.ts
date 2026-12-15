@@ -70,3 +70,12 @@ export const areaPatchSchema = areaInputSchema.partial();
 export const matchPointSchema = z
   .object({ longitude: position.items[0], latitude: position.items[1] })
   .strict();
+export const syncOfficerSchema = z
+  .object({
+    userId: z
+      .string()
+      .regex(/^[a-f\d]{24}$/i)
+      .transform((id) => id.toLowerCase()),
+    eligibleOfficer: z.boolean(),
+  })
+  .strict();

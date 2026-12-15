@@ -3,6 +3,7 @@ import { UpdateProfileDto, ChangePasswordDto, CreateUserDto } from '../dtos/user
 import { NotFoundError, BadRequestError, UserRole } from '@ecoalert/shared';
 import { hashPassword, comparePassword } from '../utils/password.util';
 import { tokenService } from './token.service';
+import { serviceAreaSyncService } from './service-area-sync.service';
 
 export class UserService {
   // Tạo người dùng mới (dành cho Admin)
@@ -20,6 +21,13 @@ export class UserService {
       isActive: true,
       isVerified: true,
     });
+    if (
+      String(user.role || '').toUpperCase() === UserRole.OFFICER &&
+      Boolean(user.isActive) &&
+      !user.isDeleted
+    ) {
+      await serviceAreaSyncService.syncOfficerEligibility(String(user._id), true);
+    }
     return user;
   }
 
@@ -99,9 +107,17 @@ export class UserService {
     }
     const target = await userRepository.findById(targetUserId);
     if (!target) throw new NotFoundError('User not found');
+    const wasOfficer = String(target.role || '').toUpperCase() === UserRole.OFFICER;
     const newRole = (role || '').toUpperCase();
     const updated = await userRepository.update(targetUserId, { role: newRole as any, updatedBy: userId });
     await tokenService.revokeAllUserTokens(targetUserId);
+    const isEligibleOfficer =
+      String(updated?.role || newRole).toUpperCase() === UserRole.OFFICER &&
+      Boolean(updated?.isActive ?? target.isActive) &&
+      !(updated?.isDeleted ?? target.isDeleted);
+    if (wasOfficer || isEligibleOfficer) {
+      await serviceAreaSyncService.syncOfficerEligibility(targetUserId, isEligibleOfficer);
+    }
     return updated;
   }
 
@@ -116,6 +132,13 @@ export class UserService {
     if (!isActive) {
       await tokenService.revokeAllUserTokens(targetUserId);
     }
+    const isOfficer = String(updated?.role ?? target.role ?? '').toUpperCase() === UserRole.OFFICER;
+    if (isOfficer) {
+      const isEligibleOfficer =
+        Boolean(updated?.isActive ?? isActive) &&
+        !(updated?.isDeleted ?? target.isDeleted);
+      await serviceAreaSyncService.syncOfficerEligibility(targetUserId, isEligibleOfficer);
+    }
     return updated;
   }
 
@@ -126,17 +149,25 @@ export class UserService {
     }
     const target = await userRepository.findById(targetUserId);
     if (!target) throw new NotFoundError('User not found');
+    const wasOfficer = String(target.role || '').toUpperCase() === UserRole.OFFICER;
     const success = await userRepository.delete(targetUserId);
     if (!success) throw new NotFoundError('User not found');
     await tokenService.revokeAllUserTokens(targetUserId);
+    if (wasOfficer) {
+      await serviceAreaSyncService.syncOfficerEligibility(targetUserId, false);
+    }
     return target;
   }
   // Xóa mềm người dùng (đánh dấu là đã xóa)
   async softDelete(userId: string, targetUserId: string) {
     const target = await userRepository.findById(targetUserId);
     if (!target) throw new NotFoundError('User not found');
+    const wasOfficer = String(target.role || '').toUpperCase() === UserRole.OFFICER;
     const updated = await userRepository.update(targetUserId, { isDeleted: true, updatedBy: userId });
     await tokenService.revokeAllUserTokens(targetUserId);
+    if (wasOfficer) {
+      await serviceAreaSyncService.syncOfficerEligibility(targetUserId, false);
+    }
     return updated;
   }
 }

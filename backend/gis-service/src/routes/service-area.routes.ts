@@ -26,6 +26,15 @@ router.post(
     );
   }),
 );
+router.post(
+  "/internal/sync-officer",
+  requireInternalService(["user-service"]),
+  asyncHandler(async (req, res) => {
+    res.json(
+      successResponse(await service.syncOfficerEligibility(req.body)),
+    );
+  }),
+);
 router.get(
   "/mine",
   requireVerifiedRoles(["OFFICER"]),

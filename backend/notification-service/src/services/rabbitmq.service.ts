@@ -42,6 +42,8 @@ class RabbitMQService {
         EVENTS.ALERT_ARRIVED,
         EVENTS.ALERT_RESOLVED,
         EVENTS.ALERT_CLOSED,
+        EVENTS.OFFICER_SHIFT_UPDATED,
+        EVENTS.SERVICE_AREA_UPDATED,
       ];
       await Promise.all(
         events.map((name) =>
@@ -68,6 +70,17 @@ class RabbitMQService {
     await this.connector.connect();
   }
   async handleEvent(event: IEventMessage<AlertEventData>) {
+    if (
+      event.eventType === EVENTS.OFFICER_SHIFT_UPDATED ||
+      event.eventType === EVENTS.SERVICE_AREA_UPDATED
+    ) {
+      socketService.emitToRoom("role:ADMIN", "realtime:event", {
+        type: event.eventType,
+        silent: true,
+      });
+      return;
+    }
+
     const data = event.data;
     if (
       event.eventType === EVENTS.ALERT_UPDATED &&

@@ -10,4 +10,6 @@ export const EVENTS = {
   MEDIA_UPLOADED: 'media.uploaded',
   AI_ANALYZED: 'ai.analyzed',
   NOTIFICATION_SENT: 'notification.sent',
+  OFFICER_SHIFT_UPDATED: 'officer.shift.updated',
+  SERVICE_AREA_UPDATED: 'service-area.updated',
 } as const;

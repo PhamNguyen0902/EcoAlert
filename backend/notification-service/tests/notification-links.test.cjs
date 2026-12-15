@@ -391,3 +391,74 @@ test("SocketService rejects blacklisted JWT tokens and accepts non-blacklisted v
     else process.env.JWT_SECRET = prevSecret;
   }
 });
+
+test("rabbitMQService.handleEvent routes officer.shift.updated and service-area.updated silently to role:ADMIN only", async () => {
+  const { rabbitMQService } = require("../src/services/rabbitmq.service");
+  const { notificationService } = require("../src/services/notification.service");
+  const { socketService } = require("../src/services/socket.service");
+  const { EVENTS } = require("@ecoalert/shared");
+
+  const originalNotify = notificationService.notify;
+  const originalAll = socketService.emitToAll;
+  const originalRooms = socketService.emitToRooms;
+  const originalRoom = socketService.emitToRoom;
+
+  let notifyCount = 0;
+  let allCount = 0;
+  let roomsCount = 0;
+  const roomCalls = [];
+
+  notificationService.notify = async () => {
+    notifyCount += 1;
+  };
+  socketService.emitToAll = () => {
+    allCount += 1;
+  };
+  socketService.emitToRooms = () => {
+    roomsCount += 1;
+  };
+  socketService.emitToRoom = (room, event, data) => {
+    roomCalls.push({ room, event, data });
+  };
+
+  try {
+    await rabbitMQService.handleEvent({
+      eventId: "evt-shift-1",
+      eventType: EVENTS.OFFICER_SHIFT_UPDATED,
+      timestamp: new Date().toISOString(),
+      source: "alert-service",
+      correlationId: "corr-1",
+      data: { officerId: "507f1f77bcf86cd799439011", shiftStatus: "ON_SHIFT" },
+    });
+
+    await rabbitMQService.handleEvent({
+      eventId: "evt-area-1",
+      eventType: EVENTS.SERVICE_AREA_UPDATED,
+      timestamp: new Date().toISOString(),
+      source: "gis-service",
+      correlationId: "corr-2",
+      data: { action: "updated", code: "HCM-ALL" },
+    });
+
+    assert.equal(notifyCount, 0);
+    assert.equal(allCount, 0);
+    assert.equal(roomsCount, 0);
+    assert.deepEqual(roomCalls, [
+      {
+        room: "role:ADMIN",
+        event: "realtime:event",
+        data: { type: EVENTS.OFFICER_SHIFT_UPDATED, silent: true },
+      },
+      {
+        room: "role:ADMIN",
+        event: "realtime:event",
+        data: { type: EVENTS.SERVICE_AREA_UPDATED, silent: true },
+      },
+    ]);
+  } finally {
+    notificationService.notify = originalNotify;
+    socketService.emitToAll = originalAll;
+    socketService.emitToRooms = originalRooms;
+    socketService.emitToRoom = originalRoom;
+  }
+});

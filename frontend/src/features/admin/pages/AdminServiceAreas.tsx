@@ -67,6 +67,8 @@ export default function AdminServiceAreas() {
           : "Đã tạo khu vực phục vụ mới.",
       );
       void queryClient.invalidateQueries({ queryKey: ["service-areas"] });
+      void queryClient.invalidateQueries({ queryKey: ["assignment-preview"] });
+      void queryClient.invalidateQueries({ queryKey: ["officer-availability"] });
       if (editingId) {
         void queryClient.invalidateQueries({
           queryKey: ["service-area-overlaps", editingId],
@@ -85,6 +87,8 @@ export default function AdminServiceAreas() {
     onSuccess: () => {
       toast.success("Đã ngừng kích hoạt khu vực phục vụ.");
       void queryClient.invalidateQueries({ queryKey: ["service-areas"] });
+      void queryClient.invalidateQueries({ queryKey: ["assignment-preview"] });
+      void queryClient.invalidateQueries({ queryKey: ["officer-availability"] });
       resetForm();
     },
     onError: (err) => {
