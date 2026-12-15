@@ -16,6 +16,7 @@ import { userRepository } from '../repositories/user.repository';
 import { refreshTokenRepository } from '../repositories/refresh-token.repository';
 import { User } from '../models/user.model';
 import { redisClient } from '../config/redis.config';
+import { serviceAreaSyncService } from '../services/service-area-sync.service';
 
 test.after(() => {
   redisClient.disconnect();
@@ -241,5 +242,183 @@ test('UserRepository.delete uses User.deleteOne (bypasses pre-find isDeleted fil
   } finally {
     (User as any).deleteOne = origDeleteOne;
     userRepository.findPaginated = origFindPaginated;
+  }
+});
+
+test('UserService syncs officer eligibility with gis-service across role, status, create, and delete operations', async () => {
+  const origFindOne = userRepository.findOne.bind(userRepository);
+  const origCreate = userRepository.create.bind(userRepository);
+  const origFindById = userRepository.findById.bind(userRepository);
+  const origUpdate = userRepository.update.bind(userRepository);
+  const origDelete = userRepository.delete.bind(userRepository);
+  const origDeleteAllForUser = refreshTokenRepository.deleteAllForUser.bind(refreshTokenRepository);
+  const origSync = serviceAreaSyncService.syncOfficerEligibility.bind(serviceAreaSyncService);
+
+  const syncCalls: Array<{ userId: string; eligibleOfficer: boolean }> = [];
+  serviceAreaSyncService.syncOfficerEligibility = async (
+    userId: string,
+    eligibleOfficer: boolean,
+  ) => {
+    syncCalls.push({ userId, eligibleOfficer });
+  };
+
+  refreshTokenRepository.deleteAllForUser = (async () => true) as any;
+
+  const officerId = '507f1f77bcf86cd799439011';
+  const citizenId = '507f1f77bcf86cd799439012';
+  const createdOfficerId = '507f1f77bcf86cd799439013';
+
+  const mockUsers = new Map<string, any>([
+    [
+      officerId,
+      {
+        _id: officerId,
+        email: 'officer@example.com',
+        role: UserRole.OFFICER,
+        isActive: true,
+        isDeleted: false,
+      },
+    ],
+    [
+      citizenId,
+      {
+        _id: citizenId,
+        email: 'citizen@example.com',
+        role: UserRole.CITIZEN,
+        isActive: true,
+        isDeleted: false,
+      },
+    ],
+  ]);
+
+  userRepository.findOne = (async () => null) as any;
+  userRepository.create = (async (data: any) => ({
+    _id: createdOfficerId,
+    ...data,
+  })) as any;
+  userRepository.findById = (async (id: string) => mockUsers.get(id) ?? null) as any;
+  userRepository.update = (async (id: string, data: any) => {
+    const existing = mockUsers.get(id);
+    const next = { ...existing, ...data };
+    mockUsers.set(id, next);
+    return next;
+  }) as any;
+  userRepository.delete = (async () => true) as any;
+
+  try {
+    // 1. OFFICER -> CITIZEN removes from ServiceAreas
+    await userService.changeRole('admin-1', officerId, UserRole.CITIZEN);
+    // 2. CITIZEN -> OFFICER adds to default ServiceArea
+    await userService.changeRole('admin-1', citizenId, UserRole.OFFICER);
+    // 3. CITIZEN -> ADMIN does not trigger sync
+    mockUsers.set(citizenId, {
+      ...mockUsers.get(citizenId),
+      role: UserRole.CITIZEN,
+    });
+    await userService.changeRole('admin-1', citizenId, UserRole.ADMIN);
+
+    // 4. toggleStatus on OFFICER removes on false and re-adds on true
+    mockUsers.set(officerId, {
+      ...mockUsers.get(officerId),
+      role: UserRole.OFFICER,
+      isActive: true,
+    });
+    await userService.toggleStatus('admin-1', officerId, false);
+    await userService.toggleStatus('admin-1', officerId, true);
+
+    // 5. deleteUser and softDelete on OFFICER remove from ServiceAreas
+    await userService.deleteUser('admin-1', officerId);
+    await userService.softDelete('admin-1', officerId);
+
+    // 6. createUser with OFFICER role adds to default ServiceArea
+    await userService.createUser({
+      email: 'new-officer@example.com',
+      password: 'Password123!',
+      fullName: 'New Officer',
+      role: UserRole.OFFICER,
+    });
+
+    assert.deepEqual(syncCalls, [
+      { userId: officerId, eligibleOfficer: false },
+      { userId: citizenId, eligibleOfficer: true },
+      { userId: officerId, eligibleOfficer: false },
+      { userId: officerId, eligibleOfficer: true },
+      { userId: officerId, eligibleOfficer: false },
+      { userId: officerId, eligibleOfficer: false },
+      { userId: createdOfficerId, eligibleOfficer: true },
+    ]);
+  } finally {
+    userRepository.findOne = origFindOne;
+    userRepository.create = origCreate;
+    userRepository.findById = origFindById;
+    userRepository.update = origUpdate;
+    userRepository.delete = origDelete;
+    refreshTokenRepository.deleteAllForUser = origDeleteAllForUser;
+    serviceAreaSyncService.syncOfficerEligibility = origSync;
+  }
+});
+
+test('serviceAreaSyncService posts signed internal sync requests and swallows transient errors', async () => {
+  const prevGisUrl = process.env.GIS_SERVICE_URL;
+  const prevSecret = process.env.SERVICE_AUTH_SECRET;
+  process.env.SERVICE_AUTH_SECRET = 'test-internal-service-secret-key-32';
+
+  let mode: 'ok' | '500' = 'ok';
+  let observedPath = '';
+  let observedService = '';
+  let observedBody: unknown = null;
+
+  const server = http.createServer((req, res) => {
+    observedPath = req.url || '';
+    observedService = String(req.headers['x-service-name'] || '');
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      try {
+        observedBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        observedBody = null;
+      }
+      if (mode === '500') {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ success: false, message: 'Temporary failure' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: true, data: { modifiedCount: 1 } }));
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (server.address() as { port: number }).port;
+    process.env.GIS_SERVICE_URL = `http://127.0.0.1:${port}`;
+
+    await serviceAreaSyncService.syncOfficerEligibility(
+      '507F1F77BCF86CD799439099',
+      true,
+    );
+    assert.equal(observedPath, '/service-areas/internal/sync-officer');
+    assert.equal(observedService, 'user-service');
+    assert.deepEqual(observedBody, {
+      userId: '507f1f77bcf86cd799439099',
+      eligibleOfficer: true,
+    });
+
+    mode = '500';
+    await assert.doesNotReject(() =>
+      serviceAreaSyncService.syncOfficerEligibility(
+        '507f1f77bcf86cd799439099',
+        false,
+      ),
+    );
+  } finally {
+    if (prevGisUrl === undefined) delete process.env.GIS_SERVICE_URL;
+    else process.env.GIS_SERVICE_URL = prevGisUrl;
+    if (prevSecret === undefined) delete process.env.SERVICE_AUTH_SECRET;
+    else process.env.SERVICE_AUTH_SECRET = prevSecret;
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
   }
 });

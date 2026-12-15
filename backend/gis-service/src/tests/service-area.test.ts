@@ -317,3 +317,148 @@ test(
     }
   },
 );
+
+test("internal/sync-officer route enforces user-service internal auth and payload validation", async () => {
+  process.env.SERVICE_AUTH_SECRET = "test-service-secret-not-production";
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const path = "/service-areas/internal/sync-officer";
+  const validBody = {
+    userId: "507F1F77BCF86CD799439011",
+    eligibleOfficer: true,
+  };
+  const originalSync = serviceAreaService.syncOfficerEligibility;
+  let capturedBody: unknown = null;
+  serviceAreaService.syncOfficerEligibility = async (body: unknown) => {
+    capturedBody = body;
+    return {
+      action: "added_to_default" as const,
+      userId: "507f1f77bcf86cd799439011",
+      defaultAreaCode: "HCM-ALL",
+      modifiedCount: 1,
+    };
+  };
+
+  try {
+    assert.equal(
+      (
+        await fetch(base + path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(validBody),
+        })
+      ).status,
+      401,
+    );
+
+    assert.equal(
+      (
+        await fetch(base + path, {
+          method: "POST",
+          headers: internalServiceHeaders("alert-service", path, validBody),
+          body: JSON.stringify(validBody),
+        })
+      ).status,
+      401,
+    );
+
+    const invalidBody = { userId: "not-an-object-id" };
+    serviceAreaService.syncOfficerEligibility = originalSync;
+    assert.equal(
+      (
+        await fetch(base + path, {
+          method: "POST",
+          headers: internalServiceHeaders("user-service", path, invalidBody),
+          body: JSON.stringify(invalidBody),
+        })
+      ).status,
+      400,
+    );
+
+    serviceAreaService.syncOfficerEligibility = async (body: unknown) => {
+      capturedBody = body;
+      return {
+        action: "added_to_default" as const,
+        userId: "507f1f77bcf86cd799439011",
+        defaultAreaCode: "HCM-ALL",
+        modifiedCount: 1,
+      };
+    };
+
+    const okResponse = await fetch(base + path, {
+      method: "POST",
+      headers: internalServiceHeaders("user-service", path, validBody),
+      body: JSON.stringify(validBody),
+    });
+    assert.equal(okResponse.status, 200);
+    assert.deepEqual(capturedBody, validBody);
+  } finally {
+    serviceAreaService.syncOfficerEligibility = originalSync;
+    await new Promise<void>((resolve, reject) =>
+      server.close((e) => (e ? reject(e) : resolve())),
+    );
+  }
+});
+
+test("serviceAreaService.syncOfficerEligibility pulls ineligible officers and adds eligible officers to default area", async () => {
+  const originalUpdateMany = ServiceArea.updateMany;
+  const originalUpdateOne = ServiceArea.updateOne;
+  const userId = "507F1F77BCF86CD799439022";
+  const lowerId = userId.toLowerCase();
+
+  let capturedMany: { filter: unknown; update: unknown } | null = null;
+  let capturedOne: { filter: unknown; update: unknown } | null = null;
+
+  (ServiceArea as any).updateMany = async (filter: unknown, update: unknown) => {
+    capturedMany = { filter, update };
+    return { modifiedCount: 2 };
+  };
+  (ServiceArea as any).updateOne = async (filter: unknown, update: unknown) => {
+    capturedOne = { filter, update };
+    return { modifiedCount: 1 };
+  };
+
+  try {
+    const removed = await serviceAreaService.syncOfficerEligibility({
+      userId,
+      eligibleOfficer: false,
+    });
+    assert.deepEqual(removed, {
+      action: "removed",
+      userId: lowerId,
+      modifiedCount: 2,
+    });
+    assert.deepEqual(capturedMany, {
+      filter: { assignedOfficerIds: lowerId },
+      update: { $pull: { assignedOfficerIds: lowerId } },
+    });
+
+    const added = await serviceAreaService.syncOfficerEligibility({
+      userId,
+      eligibleOfficer: true,
+    });
+    assert.deepEqual(added, {
+      action: "added_to_default",
+      userId: lowerId,
+      defaultAreaCode: "HCM-ALL",
+      modifiedCount: 1,
+    });
+    assert.deepEqual(capturedOne, {
+      filter: {
+        code: "HCM-ALL",
+        isActive: true,
+        $or: [
+          { assignedOfficerIds: lowerId },
+          { "assignedOfficerIds.99": { $exists: false } },
+        ],
+      },
+      update: { $addToSet: { assignedOfficerIds: lowerId } },
+    });
+  } finally {
+    (ServiceArea as any).updateMany = originalUpdateMany;
+    (ServiceArea as any).updateOne = originalUpdateOne;
+  }
+});

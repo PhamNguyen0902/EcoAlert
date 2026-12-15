@@ -9,11 +9,13 @@ import {
 } from "@ecoalert/shared";
 import { z } from "zod";
 import { ServiceArea } from "../models/service-area.model";
+import { envConfig } from "../config/env.config";
 import {
   areaInputSchema,
   areaPatchSchema,
   matchPointSchema,
   officerIdsSchema,
+  syncOfficerSchema,
 } from "../dtos/service-area.dto";
 
 export class ServiceAreaService {
@@ -147,6 +149,42 @@ export class ServiceAreaService {
         name: a.name,
         priority: a.priority,
       })),
+    };
+  }
+  async syncOfficerEligibility(body: unknown) {
+    const { userId, eligibleOfficer } = syncOfficerSchema.parse(body);
+    if (!eligibleOfficer) {
+      const result = await ServiceArea.updateMany(
+        { assignedOfficerIds: userId },
+        { $pull: { assignedOfficerIds: userId } },
+      );
+      return {
+        action: "removed" as const,
+        userId,
+        modifiedCount: result.modifiedCount ?? 0,
+      };
+    }
+
+    const defaultAreaCode = (
+      process.env.DEFAULT_SERVICE_AREA_CODE?.trim() ||
+      envConfig.defaultServiceAreaCode
+    ).toUpperCase();
+    const result = await ServiceArea.updateOne(
+      {
+        code: defaultAreaCode,
+        isActive: true,
+        $or: [
+          { assignedOfficerIds: userId },
+          { "assignedOfficerIds.99": { $exists: false } },
+        ],
+      },
+      { $addToSet: { assignedOfficerIds: userId } },
+    );
+    return {
+      action: "added_to_default" as const,
+      userId,
+      defaultAreaCode,
+      modifiedCount: result.modifiedCount ?? 0,
     };
   }
 }

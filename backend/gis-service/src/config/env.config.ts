@@ -18,4 +18,5 @@ export const envConfig = {
   osrmDataRoot: environmentValue('OSRM_DATA_ROOT', resolve(__dirname, '../../../../data/osrm/hcm')),
   osrmTimeoutMs: Math.trunc(Math.min(30_000, Math.max(100,
     Number(environmentValue('OSRM_TIMEOUT_MS', '10000')) || 10_000))),
+  defaultServiceAreaCode: environmentValue('DEFAULT_SERVICE_AREA_CODE', 'HCM-ALL').toUpperCase(),
 };
