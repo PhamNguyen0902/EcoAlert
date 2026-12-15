@@ -50,3 +50,13 @@ Thumbs.db
 .agent/
 docs
 skills-lock.json
+
+# Local thesis reports, slides, diagrams, and diagram-generation scratch scripts
+*.docx
+*.pptx
+*.drawio
+/*.pdf
+/*.tex
+/scripts/generate_*.py
+/scripts/format_remaining_diagrams.py
+/scripts/research/
