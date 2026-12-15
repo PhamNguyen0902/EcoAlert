@@ -25,8 +25,8 @@ Thay vì phụ thuộc vào một tệp trọng số đơn lẻ, `backend/vision
 
 ### 1.3. Chống Gian lận Báo cáo & Tự động Nghiệm thu Hiện trường
 - **Xác thực Ảnh chụp Thực địa (Citizen App)**:
-  - Khóa hoàn toàn tính năng chọn ảnh có sẵn từ thư viện; bắt buộc chụp trực tiếp qua **Live Camera** kèm tọa độ GPS phần cứng và dấu thời gian thực (`captureMetadata`).
-  - Tự động đóng dấu **Watermark** (Tọa độ GPS, Địa chỉ Reverse Geocoding, Thời gian chụp) và **giữ nguyên kết quả khung nhận diện YOLO** từ lúc người dân chụp cho đến trang chi tiết của Cán bộ và Admin mà không phải chạy nhận diện lại.
+  - Khóa hoàn toàn tính năng chọn ảnh có sẵn từ thư viện; bắt buộc chụp trực tiếp qua **Live Camera** kèm tọa độ GPS phần cứng, từ chối GPS giả lập (*mock GPS rejection*) và lưu dấu thời gian thực (`captureMetadata`).
+  - Tự động đóng dấu **Watermark** (Tọa độ GPS, Địa chỉ Reverse Geocoding, Thời gian chụp), phát hiện ảnh bằng chứng trùng lặp (*evidence similarity deduplication*), ký xác thực quyền sở hữu media theo user có TTL v2 (`SERVICE_AUTH_SECRET`), và **giữ nguyên kết quả khung nhận diện YOLO** từ lúc người dân chụp cho đến trang chi tiết của Cán bộ và Admin mà không phải chạy nhận diện lại.
 - **Tự động Kiểm định Nghiệm thu Sau Xử lý (`is_clean_scene` / Officer Resolution)**:
   - Khi Cán bộ hiện trường hoàn tất dọn dẹp và chụp ảnh nghiệm thu (After), hệ thống kiểm tra chéo khoảng cách GPS Haversine tại điểm rác và đẩy ảnh qua `vision-service` để kiểm tra trạng thái sạch rác (`is_clean_scene`), kết hợp giao diện đối chiếu **Trước & Sau (Before / After)** phục vụ Admin đóng hồ sơ.
 
@@ -42,10 +42,10 @@ Hệ thống được thiết kế theo kiến trúc **Microservices kết hợp
 | **`ai-service`** | Node.js, TypeScript, RabbitMQ, OpenRouter LLM | Xử lý bất đồng bộ sự kiện `alert.created`, kết hợp kết quả YOLO Vision với LLM đa phương thức để ước tính khối lượng rác, đánh giá mức độ nghiêm trọng và tóm tắt hiện trường. |
 | **`media-service`** | Node.js, Express, AWS S3, HMAC Ownership | Lưu trữ hình ảnh minh chứng có chữ ký xác thực quyền sở hữu (`ownershipProof`), chống trùng lặp (`idempotencyKey`) và cầu nối phân tích ảnh từ xa với `vision-service`. |
 | **`alert-service`** | Node.js, Express, MongoDB, RabbitMQ | Trái tim nghiệp vụ quản lý vòng đời sự cố (`pending` → `verified` → `assigned` → `in_progress` → `resolved` → `closed`), kiểm chứng GPS hiện trường, quản lý ca trực và khóa phân công (`AssignmentLock`). |
-| **`gis-service`** | Node.js, Express, MongoDB 2dsphere, OSRM | Quản lý ranh giới vùng phục vụ (`ServiceArea` GeoJSON Polygon), bản đồ nhiệt mật độ sự cố (Heatmap) và tính toán lộ trình di chuyển thực tế qua OSRM TP.HCM. |
-| **`user-service`** | Node.js, Express, MongoDB, Redis, JWT | Quản lý định danh, xác thực JWT/Refresh Token, phân quyền 3 vai trò (`CITIZEN`, `OFFICER`, `ADMIN`), danh bạ cán bộ và nhật ký kiểm toán (`AuditLog`). |
-| **`notification-service`** | Node.js, Socket.IO, RabbitMQ, Expo Push | Đồng bộ trạng thái sự cố thời gian thực trên Web/Mobile và gửi thông báo đẩy tiếng Việt theo ngữ cảnh từng vai trò. |
-| **`api-gateway`** | Node.js, Express Proxy, JWT Auth | Cổng giao tiếp tập trung, điều hướng request, kiểm soát truy cập và rate-limiting. |
+| **`gis-service`** | Node.js, Express, MongoDB 2dsphere, OSRM | Quản lý ranh giới vùng phục vụ (`ServiceArea` GeoJSON Polygon, có vùng dự phòng toàn TP.HCM `HCM-ALL`), phát sự kiện cập nhật vùng phục vụ qua RabbitMQ, bản đồ nhiệt mật độ sự cố (Heatmap) và tính toán lộ trình di chuyển thực tế qua OSRM TP.HCM. |
+| **`user-service`** | Node.js, Express, MongoDB, Redis, AWS Cognito, JWT | Quản lý định danh, xác thực OTP Cognito & JWT/Refresh Token, phân quyền 3 vai trò (`CITIZEN`, `OFFICER`, `ADMIN`), tự động đồng bộ quyền Officer sang `gis-service` theo thời gian thực và ghi nhật ký kiểm toán (`AuditLog`). |
+| **`notification-service`** | Node.js, Socket.IO, RabbitMQ, Expo Push | Đồng bộ trạng thái sự cố, ca trực và vùng phục vụ thời gian thực trên Web/Mobile và gửi thông báo đẩy tiếng Việt theo ngữ cảnh từng vai trò. |
+| **`api-gateway`** | Node.js, Express Proxy, JWT Auth, Socket.IO Proxy | Cổng giao tiếp tập trung, điều hướng HTTP & WebSocket (`/socket.io`), kiểm soát truy cập, rate-limiting và xuất metric Prometheus tại `/metrics`. |
 | **`frontend` (Web Portal)** | React, TypeScript, Vite, TailwindCSS, Framer Motion, Leaflet | Cổng điều hành dành cho Admin (Dashboard KPI, Điều phối 4 bước với ảnh YOLO Bounding Box, Quản lý Vùng phục vụ, Kiểm định AI Vision) và giao diện Web cho Officer/Citizen. |
 | **`mobile` (Mobile App)** | React Native, Expo, TypeScript, ViewShot, React Native Maps | Ứng dụng thực địa cho **Người dân** (Chụp ảnh Live Camera, nhận diện YOLO tức thì, lưu nháp & đồng bộ Offline) và **Cán bộ** (Quản lý ca trực, Bản đồ tác chiến, Quy trình 3 bước Check-in GPS → Xử lý → Chụp nghiệm thu). |
 
@@ -88,14 +88,17 @@ Dự án được trang bị bộ kiểm thử tự động bao phủ cả 4 t�
   python scripts/smoke_api.py
   python scripts/benchmark.py
   ```
-- **Backend Microservices (`alert-service`, `ai-service`, `gis-service`, `media-service`)**:
+- **Backend Microservices (`api-gateway`, `user-service`, `alert-service`, `ai-service`, `gis-service`, `media-service`, `notification-service`)**:
   ```powershell
-  cd backend/alert-service && npm test
+  cd backend/api-gateway && npm test
+  cd ../user-service && npm test
+  cd ../alert-service && npm test
   cd ../ai-service && npm test
   cd ../gis-service && npm test
   cd ../media-service && npm test
+  cd ../notification-service && npm test
   ```
-- **Mobile App (72+ kịch bản Camera, GPS, AI Pipeline, Offline Queue, 3-Step Workflow)**:
+- **Mobile App (84+ kịch bản Camera, GPS, AI Pipeline, Offline Queue, 3-Step Workflow)**:
   ```powershell
   cd mobile
   npx tsc --noEmit
@@ -178,3 +181,23 @@ node scripts/osrm/mobile-integration.cjs
    cd mobile
    npx expo start -c
    ```
+
+---
+
+## 6. Triển khai Cloud Production, Giám sát & DevSecOps
+
+### 6.1. Hạ tầng Cloud đang vận hành
+- **Backend & AI/OSRM (Railway):** 9 services (`api-gateway`, `user-service`, `alert-service`, `gis-service`, `media-service`, `notification-service`, `ai-service`, `vision-service`, `osrm`) tự động deploy từ nhánh `main`; hai dịch vụ nặng (`vision-service` và `osrm`) dùng persistent volume kết hợp **S3 Bootstrap** (`bootstrap_models.py` và `scripts/osrm/bootstrap-s3.py`) có kiểm tra `ExpectedBucketOwner` (đạt chuẩn SonarCloud S7608).
+- **Frontend (Netlify):** Ứng dụng React SPA kèm quy tắc điều hướng [frontend/public/_redirects](frontend/public/_redirects) (`/* /index.html 200`).
+- **Dịch vụ Dữ liệu & Hạ tầng Quản lý:** **MongoDB Atlas** (6 cơ sở dữ liệu tách biệt theo service), **Upstash Redis** (`rediss://` TLS), **CloudAMQP** (`amqps://`), **AWS S3** & **AWS Cognito**.
+
+### 6.2. Đồng bộ Khu vực Mặc định (`HCM-ALL`) & Điều phối Thời gian thực
+- Khởi tạo hoặc cập nhật vùng phục vụ mặc định toàn TP.HCM (`HCM-ALL`, `priority: 1`) với toàn bộ cán bộ đang hoạt động:
+  ```powershell
+  node scripts/upsert-hcm-service-area.mjs
+  ```
+- Sau khi khởi tạo, mọi thay đổi vai trò/trạng thái `OFFICER` trong `user-service` được đồng bộ tức thì sang `gis-service` qua endpoint nội bộ ký HMAC (`/service-areas/internal/sync-officer`), đồng thời `alert-service` (`officer.shift.updated`) và `gis-service` (`service-area.updated`) phát sự kiện qua RabbitMQ $\rightarrow$ `notification-service` $\rightarrow$ Socket.IO tới phòng `role:ADMIN` để giao diện điều phối tự làm mới không cần tải lại trang.
+
+### 6.3. Giám sát (Observability) & GitOps (CI/CD)
+- **Prometheus & Grafana:** `api-gateway` xuất metric chuẩn Prometheus v0.0.4 tại `GET /metrics` (`http_requests_total`, `http_request_duration_seconds`, `ecoalert_gateway_in_flight_requests`, bộ nhớ và uptime Node.js) khớp với cấu hình scrape trong [k8s/monitoring.yaml](k8s/monitoring.yaml).
+- **GitHub Actions & ArgoCD:** Workflow [.github/workflows/devsecops.yml](.github/workflows/devsecops.yml) chạy lint, build, unit test, quét bảo mật (Gitleaks, `npm audit`, Trivy, SonarCloud) và tự động đẩy manifest image mới sang nhánh `gitops` để **ArgoCD** ([argocd/application.yaml](argocd/application.yaml)) đồng bộ lên cụm Kubernetes.
